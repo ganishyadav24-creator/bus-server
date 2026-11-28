@@ -1,4 +1,4 @@
-import math, time
+import os, math, time
 from datetime import datetime
 from flask import Flask, request, jsonify
 from flask_socketio import SocketIO
@@ -9,10 +9,15 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 app = Flask(__name__)
 app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///bus.db"
-DEVICE_API_KEY = "change-this-secret"
+
+# On Render you can set these as Environment Variables.
+# If they are not set, the defaults below are used.
+DEVICE_API_KEY = os.environ.get("DEVICE_API_KEY", "change-this-secret")
 
 db = SQLAlchemy(app)
-app.config["JWT_SECRET_KEY"] = "campus-bus-demo-secret-key-at-least-32-characters-long"
+app.config["JWT_SECRET_KEY"] = os.environ.get(
+    "JWT_SECRET_KEY",
+    "campus-bus-demo-secret-key-at-least-32-characters-long")
 jwt = JWTManager(app)
 CORS(app)
 socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
@@ -328,10 +333,22 @@ def seed():
         db.session.add(Stop(name=n, lat=la, lng=lo, route_id=1, seq=i))
     db.session.commit()
 
+# ---------------- Startup (runs on your laptop AND on Render/gunicorn) ----------------
+with app.app_context():
+    db.create_all()
+    seed()
+    seed_users()
+
+_background_started = False
+
+def start_background():
+    global _background_started
+    if not _background_started:
+        _background_started = True
+        socketio.start_background_task(approach_checker)
+
+start_background()
+
+# ---------------- Local run only ----------------
 if __name__ == "__main__":
-    with app.app_context():
-        db.create_all()
-        seed()
-        seed_users()
-    socketio.start_background_task(approach_checker)
     socketio.run(app, host="0.0.0.0", port=5000, allow_unsafe_werkzeug=True)
