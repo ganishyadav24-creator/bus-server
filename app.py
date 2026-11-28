@@ -122,18 +122,47 @@ def save_location(bus_id, lat, lng, speed):
     socketio.emit("bus_update", {"busId": bus_id, "lat": lat, "lng": lng,
                                  "speed": speed, "ts": int(time.time())})
 
-# ---------------- IoT device endpoint ----------------
+# ---------------- IoT device endpoints (ESP32 / SIM808) ----------------
+# Supports both the existing /api/location format and the /api/gps format.
+# Accepted JSON fields:
+#   Existing: {"busId":"BUS01", "lat":17.385, "lng":78.4867, "speed":0}
+#   Alternate: {"deviceId":"BUS01", "latitude":17.385, "longitude":78.4867, "speed":0}
 @app.route("/api/location", methods=["POST"])
+@app.route("/api/gps", methods=["POST"])
 def receive_location():
+    # Keep device authentication enabled for both URLs.
     if request.headers.get("X-API-Key") != DEVICE_API_KEY:
         return jsonify(error="unauthorized"), 401
-    d = request.get_json(force=True)
-    bus_id, lat, lng = d.get("busId"), d.get("lat"), d.get("lng")
+
+    d = request.get_json(silent=True)
+    if not isinstance(d, dict):
+        return jsonify(error="request body must be valid JSON"), 400
+
+    bus_id = d.get("busId") or d.get("deviceId")
+    lat = d.get("lat", d.get("latitude"))
+    lng = d.get("lng", d.get("longitude"))
     speed = d.get("speed", 0)
-    if not bus_id or lat is None or lng is None:
-        return jsonify(error="bad payload"), 400
+
+    if not isinstance(bus_id, str) or not bus_id.strip():
+        return jsonify(error="busId or deviceId is required"), 400
+    bus_id = bus_id.strip().upper()
+
+    try:
+        lat = float(lat)
+        lng = float(lng)
+        speed = float(speed or 0)
+    except (TypeError, ValueError):
+        return jsonify(error="lat/latitude, lng/longitude and speed must be numbers"), 400
+
+    if not (math.isfinite(lat) and math.isfinite(lng) and math.isfinite(speed)):
+        return jsonify(error="GPS values must be finite numbers"), 400
+    if not (-90 <= lat <= 90) or not (-180 <= lng <= 180) or speed < 0:
+        return jsonify(error="GPS coordinates or speed are out of range"), 400
+    if len(bus_id) > 20:
+        return jsonify(error="device ID must be 20 characters or fewer"), 400
+
     save_location(bus_id, lat, lng, speed)
-    return jsonify(ok=True)
+    return jsonify(ok=True, busId=bus_id, lat=lat, lng=lng, speed=speed)
 
 # ---------------- Driver endpoint (phone GPS) ----------------
 @app.route("/api/driver/location", methods=["POST"])
