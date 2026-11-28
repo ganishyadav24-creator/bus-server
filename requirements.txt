@@ -2,4 +2,5 @@ flask
 flask-cors
 flask-socketio
 simple-websocket
+flask-sqlalchemy
 gunicorn
